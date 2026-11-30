@@ -25,9 +25,11 @@ PCごとにIDと鍵を持ち、同じWindowsユーザー名でも別PCを自動�
 
 | 操作 | 操作方法 |
 | --- | --- |
-| 起動または管理画面を開き直す | `Start-Hub.cmd` / `moyai-hub.exe --launch` |
-| 状態を見る | `moyai-hub.exe --status` |
-| HubとGatewayを終了する | `Stop-Hub.cmd` / `moyai-hub.exe --stop` |
+| 起動または管理画面を開き直す | `Start-Hub.cmd` / `moyai-hub.exe --launch` / 通知領域のHubのアイコンをクリック |
+| 状態を見る | 通知領域のHubのアイコン（起動中だけ表示）/ `moyai-hub.exe --status` |
+| HubとGatewayを終了する | 通知領域のアイコンを右クリックして「Hubを終了」/ `Stop-Hub.cmd` / `moyai-hub.exe --stop` |
+
+Hubが起動している間は、タスクバーの通知領域にHubのアイコンが表示されます。Windows 11では、新しいアイコンは最初「^」（隠れているインジケーター）の中に入ります。常に表示するには、アイコンをタスクバーへドラッグするか、「設定」の「個人用設定」>「タスクバー」>「その他のシステムトレイアイコン」でHubの項目をオンにします。
 
 初回のローカル管理URLは `http://127.0.0.1:9080/admin/` です。初回は実行ファイルと同じフォルダーの `web-management.json` を使います。別の固定ポートは `Setup-Hub.cmd -WebPort 9081` のように指定できます。Program Files内のテンプレートを編集する必要はありません。指定ポートが使用中なら起動エラーになり、別のポートへ自動では切り替わりません。更新時にポートを指定しなければ保存済み設定を使います。
 
@@ -115,5 +117,17 @@ python .\scripts\package-release.py `
 ```
 
 `$desktopCommit` にはDesktop文書の参照に使う40文字のcommitを指定します。互換性確認の記録ではありません。第三者通知は今回のビルドが使う依存・version・featuresと一致する内容を事前に確認して用意します。スクリプトはバージョン5箇所の一致、cleanなcommit、Cargoログ内のrelease実行ファイルを確認し、初期JSON、起動・終了用ファイル、文書、LICENSE、第三者通知を同梱します。identity、manifest、SHA256一覧も生成します。既存の出力は上書きしません。公開前に、生成したZIPを展開して `Start-Hub.cmd` の実画面での起動と停止を確認してください。
+
+### MSIを作る（未リリース）
+
+Windows Installerの導入用パッケージは、WiX v7（.NET SDK 8以降と `dotnet` が必要）で作ります。WiX v7はビルドのたびに利用条件（OSMF EULA）への同意を求めるため、`installer/moyAI-Hub.wixproj` で同意を指定しています。
+
+```powershell
+npm run build
+cargo build --locked --release --bins
+dotnet build installer -c Release
+```
+
+版は `Cargo.toml`、実行ファイルは `target\release`、第三者通知は `installer\THIRD_PARTY_NOTICES.txt` から読みます。別の場所の通知を使う場合は `-p:NoticesFile=<path>` を指定します。リリース用のMSIは `.github/workflows/msi.yml` がタグの追加または手動実行で作り、artifactとして置きます。
 
 2026-09-23の隔離Live試験では、同一Windows上の仮想WinAから唯一の実行PC WinBへの依頼・実行・成果取得を確認しました。複数の実行PCからのAI選択、物理別Windows、実Firewall、長時間運転、最終配布物は別の確認が必要です。実装済みAPIや自動試験の成功を正式リリースの合格とは扱いません。

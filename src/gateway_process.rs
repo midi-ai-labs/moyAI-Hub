@@ -381,6 +381,14 @@ pub fn execution_running(directory: &Path) -> bool {
 }
 
 pub async fn run_companion() -> Result<(), io::Error> {
+    // A failure only loses the clean answer to Windows Installer; the host still stops us.
+    let _ = crate::host_process::wait_for_stop_by_host();
+    let result = run_companion_until_stopped().await;
+    crate::host_process::companion_exit_finished();
+    result
+}
+
+async fn run_companion_until_stopped() -> Result<(), io::Error> {
     let mut stdin = BufReader::new(tokio::io::stdin());
     let mut input = String::new();
     tokio::time::timeout(Duration::from_secs(10), stdin.read_line(&mut input))

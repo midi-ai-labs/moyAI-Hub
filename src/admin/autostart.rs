@@ -121,6 +121,37 @@ mod registry {
             .map(Some)
             .map_err(|_| "サインイン時の自動起動の登録を読み取れません。".into())
     }
+    /// Value names under Run. Run holds a handful of entries; names over 255
+    /// characters are not ones Hub writes and are skipped.
+    pub(super) fn names() -> Result<Vec<String>, String> {
+        let Some(key) = open(false)? else {
+            return Ok(Vec::new());
+        };
+        let mut names = Vec::new();
+        for index in 0.. {
+            let mut name = [0u16; 256];
+            let mut length = name.len() as u32;
+            let status = unsafe {
+                RegEnumValueW(
+                    key.0,
+                    index,
+                    name.as_mut_ptr(),
+                    &mut length,
+                    std::ptr::null(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                )
+            };
+            match status {
+                ERROR_NO_MORE_ITEMS => break,
+                ERROR_MORE_DATA => continue,
+                ERROR_SUCCESS => names.push(String::from_utf16_lossy(&name[..length as usize])),
+                _ => return Err("サインイン時の自動起動の一覧を読み取れません。".into()),
+            }
+        }
+        Ok(names)
+    }
     pub(super) fn write(name: &str, command: Option<&str>) -> Result<(), String> {
         let key = open(true)?.ok_or("サインイン時の自動起動の登録を開けません。")?;
         let status = if let Some(command) = command {
@@ -249,6 +280,61 @@ pub fn enable_profile_autostart(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// For the Windows Installer's uninstall, run as the person removing Hub: remove
+/// that person's sign-in starts of `executable`. Each must be exactly the command
+/// Hub writes for its registration name; an edited one stays. Other Windows
+/// users' registrations cannot be reached from here and stay.
+pub fn remove_user_autostart_for_executable(executable: &Path) -> Result<u32, String> {
+    #[cfg(windows)]
+    {
+        let mut removed = 0;
+        for name in registry::names()? {
+            if !name.starts_with("moyAI Hub ") {
+                continue;
+            }
+            let Some(command) = registry::read(&name)? else {
+                continue;
+            };
+            if standard_registration(&name, &command, executable) {
+                registry::write(&name, None)?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = executable;
+        Ok(0)
+    }
+}
+
+fn standard_registration(name: &str, command: &str, executable: &Path) -> bool {
+    let Some(profile) = command
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"'))
+        .and_then(|(program, arguments)| {
+            same_program(Path::new(program), executable).then_some(arguments)
+        })
+        .and_then(|arguments| arguments.strip_prefix(" --launch --no-browser --data-dir \""))
+        .and_then(|profile| profile.strip_suffix('"'))
+    else {
+        return false;
+    };
+    registration(executable, Path::new(profile))
+        .is_ok_and(|(expected_name, expected)| expected_name == name && expected == command)
+}
+
+fn same_program(a: &Path, b: &Path) -> bool {
+    let normalize = |path: &Path| {
+        path.to_string_lossy()
+            .replace('/', "\\")
+            .trim_start_matches("\\\\?\\")
+            .to_lowercase()
+    };
+    normalize(a) == normalize(b)
+}
+
 fn profile_command(command: &str, directory: &Path) -> bool {
     let Some(command) = command.strip_prefix('"') else {
         return false;
@@ -292,6 +378,25 @@ mod tests {
             registration(Path::new("C:/Hub/moyai-hub.exe"), Path::new("C:/Other")).unwrap();
         assert_ne!(a, b);
         assert!(registration(Path::new("bad\"path"), Path::new("data")).is_err());
+    }
+    #[test]
+    fn uninstall_removes_only_unedited_starts_of_the_installed_executable() {
+        let installed = Path::new(r"C:\Program Files\moyAI\Hub\moyai-hub.exe");
+        let (name, command) = registration(installed, Path::new(r"C:\Users\test\Hub")).unwrap();
+        assert!(standard_registration(&name, &command, installed));
+        // Another copy of Hub, an edited command, or a renamed entry stays.
+        assert!(!standard_registration(
+            &name,
+            &command,
+            Path::new(r"C:\Other\moyai-hub.exe")
+        ));
+        assert!(!standard_registration(
+            &name,
+            &format!("{command} --extra"),
+            installed
+        ));
+        let (other_name, _) = registration(installed, Path::new(r"C:\Users\test\Other")).unwrap();
+        assert!(!standard_registration(&other_name, &command, installed));
     }
     #[test]
     fn cleanup_matches_only_a_hub_command_for_the_selected_profile() {

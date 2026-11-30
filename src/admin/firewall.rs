@@ -357,6 +357,32 @@ pub fn require_profile_firewall_removed(directory: &Path) -> Result<(), String> 
     }
 }
 
+/// For the Windows Installer's uninstall, which runs elevated: remove the rules
+/// this Hub created for `program`. A rule someone changed afterwards is no
+/// longer recognized as Hub's own and stays. Returns (removed, kept).
+pub async fn remove_rules_for_uninstall(program: &str) -> Result<(u32, u32), String> {
+    #[cfg(windows)]
+    {
+        let request = payload(&json!({ "program": program }))?;
+        let script = format!(
+            "{HELPER}\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new(); $program=([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{request}')) | ConvertFrom-Json).program; $names=@(Get-NetFirewallRule -PolicyStore PersistentStore | Where-Object {{ $_.Group -ceq 'moyAI Hub managed inbound v1' }} | Select-Object -First 65 -ExpandProperty Name); if ($names.Count -gt 64) {{ throw 'Too many managed rules' }}; $removed=0; $kept=0; foreach ($name in $names) {{ $rule=Get-MoyaiRule $name; if ($null -eq $rule -or $rule.spec.program -ine $program) {{ continue }}; if (-not $rule.owned) {{ $kept++; continue }}; Remove-NetFirewallRule -PolicyStore PersistentStore -Name $name -Confirm:$false; if ($null -ne (Get-MoyaiRule $name)) {{ throw 'Removal not verified' }}; $removed++ }}; [pscustomobject]@{{removed=$removed;kept=$kept}} | ConvertTo-Json -Compress"
+        );
+        let result = run_script(&script, 60).await?;
+        if !result.status.success() {
+            return Err("Hubの受信許可を解除できませんでした。".into());
+        }
+        let counts: Value = serde_json::from_slice(&result.stdout)
+            .map_err(|_| "Hubの受信許可の解除結果を確認できません。")?;
+        let count = |key: &str| counts[key].as_u64().unwrap_or_default() as u32;
+        Ok((count("removed"), count("kept")))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = program;
+        Ok((0, 0))
+    }
+}
+
 fn status_value(
     program: &str,
     local_address: Ipv4Addr,

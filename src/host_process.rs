@@ -3,6 +3,17 @@
 pub mod launch;
 pub(crate) mod private_file;
 mod session_end;
+mod tray;
+
+/// The Gateway companion answers Windows' close requests by waiting for the host to stop it.
+pub fn wait_for_stop_by_host() -> Result<(), String> {
+    session_end::wait_for_stop_by_host()
+}
+
+/// Called by the Gateway companion when it has finished its exit.
+pub fn companion_exit_finished() {
+    session_end::exit_finished()
+}
 
 use crate::admin::Admin;
 use axum::{
@@ -399,6 +410,13 @@ pub async fn run_server(catalog_path: PathBuf, settings: Option<Value>) -> Resul
         catalog_path.parent().ok_or("Hubの保存先が無効です。")?,
     )?;
     let catalog_path = canonical_catalog(&catalog_path, true)?;
+    let tray_context = tray::Context {
+        executable: std::env::current_exe().unwrap_or_default(),
+        data_directory: catalog_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default(),
+    };
     let admin = Admin::open(catalog_path.clone())?;
     let listener = tokio::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))
         .await
@@ -480,7 +498,7 @@ pub async fn run_server(catalog_path: PathBuf, settings: Option<Value>) -> Resul
             .await
             .map_err(|error| format!("Ctrl+C handler failed: {error}"))
     };
-    let session_end = session_end::wait();
+    let session_end = session_end::wait(tray_context);
     let (listener_failed, interrupt_error, reason) = tokio::select! {
         _ = state.shutdown.notified() => (false, None, "管理操作"),
         _ = &mut server => (true, None, "ローカル管理待受の終了"),

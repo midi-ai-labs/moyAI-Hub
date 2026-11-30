@@ -12,22 +12,30 @@ use std::time::Duration;
 pub(super) const CONSOLE_CLOSE: &str = "Windowsのコンソールを閉じる操作";
 pub(super) const SIGN_OUT: &str = "Windowsのサインアウト";
 pub(super) const SHUTDOWN: &str = "Windowsの終了";
+/// Windows Installer (Restart Manager) asks running copies to close before it
+/// replaces the files, with the same notification as a sign-out.
+pub(super) const APP_CLOSE: &str = "インストーラーからの終了の依頼";
+/// The person chose 「Hubを終了」 on the notification area icon.
+pub(super) const TRAY_EXIT: &str = "通知領域の「Hubを終了」";
 
 pub(super) fn is_session_end(reason: &str) -> bool {
-    [CONSOLE_CLOSE, SIGN_OUT, SHUTDOWN].contains(&reason)
+    [CONSOLE_CLOSE, SIGN_OUT, SHUTDOWN, APP_CLOSE].contains(&reason)
 }
 
-/// Wait for Windows to end the console, the sign-in session or the PC. Never
-/// completes when neither route can be prepared; the Hub keeps running and
-/// records why, because these notifications only add a clean, recorded exit.
-pub(super) async fn wait() -> &'static str {
+/// Wait for Windows to end the console, the sign-in session or the PC, or for
+/// the person to end Hub from the notification area icon. Never completes when
+/// neither route can be prepared; the Hub keeps running and records why,
+/// because these notifications only add a clean, recorded exit.
+pub(super) async fn wait(tray: super::tray::Context) -> &'static str {
     #[cfg(windows)]
     {
         let (sender, mut window_reason) = tokio::sync::mpsc::unbounded_channel();
-        if let Err(error) = window::start(sender) {
-            super::log_event(format_args!(
+        match window::start(Some(sender), Some(tray)) {
+            Ok(Some(warning)) => super::log_event(warning),
+            Ok(None) => {}
+            Err(error) => super::log_event(format_args!(
                 "Windowsの終了・サインアウトの通知を受け取るウィンドウを準備できません。{error}"
-            ));
+            )),
         }
         use tokio::signal::windows::{ctrl_close, ctrl_logoff, ctrl_shutdown};
         let console =
@@ -54,13 +62,29 @@ pub(super) async fn wait() -> &'static str {
         return reason;
     }
     #[allow(unreachable_code)]
-    std::future::pending().await
+    {
+        let _ = tray;
+        std::future::pending().await
+    }
 }
 
-/// Tell the window thread that the host finished its exit, so WM_ENDSESSION can return.
+/// For the Gateway companion, which runs the same executable: Windows Installer
+/// asks it to close as well, and without a window it cannot answer, so the
+/// installer reports that it failed to close the apps (1611). The Gateway only
+/// waits here; the host stops it, which keeps the host from seeing it vanish
+/// and starting a new one while the files are being replaced.
+pub(super) fn wait_for_stop_by_host() -> Result<(), String> {
+    #[cfg(windows)]
+    return window::start(None, None).map(|_| ());
+    #[allow(unreachable_code)]
+    Ok(())
+}
+
+/// Tell the window thread that this process finished its exit, so WM_ENDSESSION can return.
 pub(super) fn exit_finished() {
     #[cfg(windows)]
     {
+        super::tray::win::remove();
         let (finished, changed) = &window::FINISHED;
         *finished
             .lock()
@@ -74,8 +98,9 @@ mod window {
     use super::*;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, ENDSESSION_LOGOFF, GetMessageW, MSG,
-        RegisterClassW, TranslateMessage, WM_ENDSESSION, WM_QUERYENDSESSION, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, ENDSESSION_CLOSEAPP, ENDSESSION_LOGOFF,
+        GetMessageW, MSG, RegisterClassW, TranslateMessage, WM_ENDSESSION, WM_QUERYENDSESSION,
+        WNDCLASSW,
     };
 
     type Sender = tokio::sync::mpsc::UnboundedSender<&'static str>;
@@ -91,11 +116,27 @@ mod window {
         wparam: WPARAM,
         lparam: LPARAM,
     ) -> LRESULT {
+        if let Some((result, exit)) =
+            super::super::tray::win::handle(window, message, wparam, lparam)
+        {
+            if exit {
+                let sender = SENDER
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .clone();
+                if let Some(sender) = sender {
+                    let _ = sender.send(TRAY_EXIT);
+                }
+            }
+            return result;
+        }
         match message {
             // The Hub never blocks the end of the session.
             WM_QUERYENDSESSION => 1,
             WM_ENDSESSION if wparam != 0 => {
-                let reason = if (lparam as u32) & ENDSESSION_LOGOFF != 0 {
+                let reason = if (lparam as u32) & ENDSESSION_CLOSEAPP != 0 {
+                    APP_CLOSE
+                } else if (lparam as u32) & ENDSESSION_LOGOFF != 0 {
                     SIGN_OUT
                 } else {
                     SHUTDOWN
@@ -104,9 +145,8 @@ mod window {
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .clone();
-                if let Some(sender) = sender
-                    && sender.send(reason).is_ok()
-                {
+                // Without a sender (the Gateway) the host ends this process.
+                if sender.is_none_or(|sender| sender.send(reason).is_ok()) {
                     let (finished, changed) = &FINISHED;
                     let guard = finished
                         .lock()
@@ -121,10 +161,15 @@ mod window {
 
     /// Create a hidden top-level window on its own thread. Message-only
     /// windows do not receive WM_ENDSESSION, so this window has no parent.
-    pub(super) fn start(sender: Sender) -> Result<(), String> {
+    /// With `tray`, the window also shows the notification area icon; a
+    /// failure to show it is returned as a warning, not an error.
+    pub(super) fn start(
+        sender: Option<Sender>,
+        tray: Option<super::super::tray::Context>,
+    ) -> Result<Option<String>, String> {
         *SENDER
             .lock()
-            .map_err(|_| "通知の受け取り先を準備できません。")? = Some(sender);
+            .map_err(|_| "通知の受け取り先を準備できません。")? = sender;
         let (ready, created) = std::sync::mpsc::channel();
         std::thread::Builder::new()
             .name("hub-session-end".into())
@@ -155,10 +200,13 @@ mod window {
                         )
                     }
                 };
-                let _ = ready.send(!window.is_null());
                 if window.is_null() {
+                    let _ = ready.send(Err(()));
                     return;
                 }
+                let warning = tray
+                    .and_then(|context| super::super::tray::win::install(window, context).err());
+                let _ = ready.send(Ok(warning));
                 let mut message: MSG = unsafe { std::mem::zeroed() };
                 while unsafe { GetMessageW(&mut message, std::ptr::null_mut(), 0, 0) } > 0 {
                     unsafe {
@@ -169,7 +217,7 @@ mod window {
             })
             .map_err(|_| "通知を受け取るスレッドを開始できません。")?;
         match created.recv() {
-            Ok(true) => Ok(()),
+            Ok(Ok(warning)) => Ok(warning),
             _ => Err("通知を受け取るウィンドウを作成できません。".into()),
         }
     }

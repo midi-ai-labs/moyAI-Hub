@@ -1,0 +1,89 @@
+name: Hub MSI
+
+# Builds the moyAI Hub Windows Installer package from a merged commit.
+# The workflow uploads the MSI and its SHA-256 as an artifact only; publishing
+# a release stays a separate, explicit step after the installed MSI has been
+# checked on a real PC (UAC and the installer screens cannot be tested here).
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-msi-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  msi:
+    name: Build the Hub MSI
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Select stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default stable
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check release inputs
+        run: |
+          # Notices are prepared and reviewed for each release's dependencies.
+          if (-not (Test-Path -LiteralPath installer/THIRD_PARTY_NOTICES.txt -PathType Leaf)) {
+            throw 'installer/THIRD_PARTY_NOTICES.txt is missing. Commit the reviewed notices for this release first.'
+          }
+          dotnet --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build the Web UI and the release binaries
+        run: |
+          npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build the MSI
+        id: msi
+        run: |
+          # The WiX SDK and extensions are restored from NuGet at the versions
+          # pinned in installer/moyAI-Hub.wixproj.
+          $out = Join-Path $env:RUNNER_TEMP 'hub-msi'
+          dotnet build installer/moyAI-Hub.wixproj -c Release "-p:BaseOutputPath=$out\"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $msi = Get-ChildItem -LiteralPath $out -Recurse -Filter moyAI-Hub.msi | Select-Object -First 1
+          $version = (Select-String -LiteralPath Cargo.toml -Pattern '^version = "([0-9.]+)"').Matches[0].Groups[1].Value
+          $name = "moyAI-Hub-$version-x64.msi"
+          $dist = Join-Path $env:RUNNER_TEMP 'hub-dist'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item -LiteralPath $msi.FullName -Destination (Join-Path $dist $name)
+          $hash = (Get-FileHash -LiteralPath (Join-Path $dist $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $name" | Set-Content -LiteralPath (Join-Path $dist "$name.sha256") -Encoding utf8NoBOM
+          "dist=$dist" >> $env:GITHUB_OUTPUT
+          "name=$name" >> $env:GITHUB_OUTPUT
+          Write-Output "$name $hash ($env:GITHUB_SHA)"
+
+      - uses: actions/upload-artifact@v7.0.1
+        with:
+          name: ${{ steps.msi.outputs.name }}
+          path: ${{ steps.msi.outputs.dist }}
+          if-no-files-found: error
+          retention-days: 30

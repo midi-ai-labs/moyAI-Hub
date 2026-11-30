@@ -9,6 +9,7 @@ pub mod gateway;
 pub mod gateway_process;
 pub mod host_process;
 pub mod identity;
+pub mod installer;
 pub mod maintenance;
 pub mod network;
 pub mod protocol;

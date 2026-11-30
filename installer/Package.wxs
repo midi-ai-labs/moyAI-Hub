@@ -1,0 +1,143 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!--
+    UpgradeCode identifies "moyAI Hub" across all versions. Never change it:
+    MajorUpgrade uses it to replace the installed version and refuse downgrades.
+  -->
+  <Package Name="moyAI Hub"
+           Manufacturer="midi-ai-labs"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="9D5F03AE-49CF-4A5F-B685-B11CB5DF6C30"
+           Scope="perMachine"
+           Language="1041"
+           Codepage="932">
+    <SummaryInformation Description="!(loc.PackageDescription)" />
+
+    <!--
+      The database migrations only move forward, so an older Hub must not open
+      data written by a newer one. Same-version reinstall is allowed so that a
+      rebuilt development MSI replaces the previous build.
+    -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="!(loc.DowngradeError)" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="HubIcon" SourceFile="$(var.RepoDir)\icons\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="HubIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/midi-ai-labs/moyAI-Hub" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="MoyaiFolder" Name="moyAI">
+        <Directory Id="INSTALLFOLDER" Name="Hub" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="MoyaiMenuFolder" Name="moyAI" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="HubFiles" Directory="INSTALLFOLDER">
+      <Component Id="HubExecutable" Bitness="always64">
+        <File Id="HubExe" Source="$(var.HubBinDir)\moyai-hub.exe" KeyPath="yes">
+          <!-- Minimized: the console only flashes; failures are shown in a message box. -->
+          <Shortcut Id="HubShortcut"
+                    Directory="MoyaiMenuFolder"
+                    Name="moyAI Team Management"
+                    Arguments="--launch"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="HubIcon"
+                    Show="minimized"
+                    Advertise="no" />
+        </File>
+        <RemoveFolder Id="RemoveMoyaiMenuFolder" Directory="MoyaiMenuFolder" On="uninstall" />
+        <!--
+          The script-based Setup created these folders, so Windows Installer
+          would not count them as its own. Removed only when empty; Desktop may
+          still use moyAI.
+        -->
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveMoyaiFolder" Directory="MoyaiFolder" On="uninstall" />
+      </Component>
+      <Component Id="HubCleanup" Bitness="always64">
+        <File Id="HubCleanupExe" Source="$(var.HubBinDir)\moyai-cleanup-hub.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="HubInitialSettings" Bitness="always64">
+        <!-- Read beside the executable on first start: fixed port 9080, remote access off. -->
+        <File Id="WebManagementJson" Source="$(var.RepoDir)\web-management.json" KeyPath="yes" />
+      </Component>
+      <Component Id="HubLicense" Bitness="always64">
+        <File Id="LicenseFile" Source="$(var.RepoDir)\LICENSE" KeyPath="yes" />
+      </Component>
+      <Component Id="HubNotices" Bitness="always64">
+        <File Id="NoticesFile" Source="$(var.NoticesFile)" Name="THIRD_PARTY_NOTICES.txt" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="Hub" Title="moyAI Hub" Level="1">
+      <ComponentGroupRef Id="HubFiles" />
+    </Feature>
+
+    <!--
+      Hub's own executable does what Windows Installer cannot: it owns the
+      firewall rules and sign-in starts it created. WixQuietExec runs it without
+      a console window and writes its output to the MSI log. A failed step does
+      not stop the install or uninstall; it removes nothing it cannot verify.
+    -->
+    <SetProperty Id="HubInstallMachine" Value="&quot;[#HubExe]&quot; --installer-install-machine"
+                 Before="HubInstallMachine" Sequence="execute" />
+    <CustomAction Id="HubInstallMachine" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="HubUninstallMachine" Value="&quot;[#HubExe]&quot; --installer-uninstall-machine"
+                 Before="HubUninstallMachine" Sequence="execute" />
+    <CustomAction Id="HubUninstallMachine" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="HubUninstallUser" Value="&quot;[#HubExe]&quot; --installer-uninstall-user"
+                 Before="HubUninstallUser" Sequence="execute" />
+    <CustomAction Id="HubUninstallUser" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <!-- After the files are placed: the legacy cleanup keeps the MSI's own files. -->
+      <Custom Action="HubInstallMachine" After="InstallFiles" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+      <!-- Only on a real removal. A major upgrade keeps the rules and starts for the new version. -->
+      <Custom Action="HubUninstallMachine" Before="RemoveFiles"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="HubUninstallUser" Before="HubUninstallMachine"
+              Condition="REMOVE~=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <!--
+      Runs from the finish dialog in the person's own, non-elevated installer
+      process, so Hub starts as that person, not as the administrator.
+    -->
+    <CustomAction Id="LaunchHub" FileRef="HubExe" ExeCommand="--launch" Execute="immediate" Impersonate="yes" Return="asyncNoWait" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="!(loc.LaunchHub)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+    <UI Id="HubUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="!(loc.FontFace)" Size="9" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="!(loc.FontFace)" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="!(loc.FontFace)" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+
+      <!-- One path: welcome, install, finish. No license or folder pages. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="1" Condition="NOT Installed" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2" Condition="Installed" />
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchHub" Order="1"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+    </UI>
+    <UIRef Id="WixUI_Common" />
+  </Package>
+</Wix>

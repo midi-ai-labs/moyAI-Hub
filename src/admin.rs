@@ -23,11 +23,11 @@ use std::{
 };
 mod autostart;
 pub use autostart::{
-    RetiredProfileAutostart, enable_profile_autostart, restore_profile_autostart,
-    retire_profile_autostart,
+    RetiredProfileAutostart, enable_profile_autostart, remove_user_autostart_for_executable,
+    restore_profile_autostart, retire_profile_autostart,
 };
 mod firewall;
-pub use firewall::require_profile_firewall_removed;
+pub use firewall::{remove_rules_for_uninstall, require_profile_firewall_removed};
 mod hosting_options;
 mod network_admin;
 pub(crate) use network_admin::dispatch_network_locked;

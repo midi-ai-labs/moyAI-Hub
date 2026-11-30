@@ -1,0 +1,6 @@
+<WixLocalization Culture="ja-JP" Codepage="932" xmlns="http://wixtoolset.org/schemas/v4/wxl">
+  <String Id="PackageDescription" Value="moyAI Hub" />
+  <String Id="FontFace" Value="Meiryo UI" />
+  <String Id="DowngradeError" Value="このPCには、より新しいmoyAI Hubが導入されています。Hubの保存データを守るため、古い版には戻せません。新しい版をそのまま使ってください。" />
+  <String Id="LaunchHub" Value="moyAI Team Managementを開く" />
+</WixLocalization>

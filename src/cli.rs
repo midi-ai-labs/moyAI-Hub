@@ -21,10 +21,22 @@ Use --launch to open authenticated management on this PC, or open it from an app
 --acknowledge-runners-stopped  Required for restore after stopping all affected Runners.\n\
 Ctrl+C also stops the foreground server. Closing a browser does not stop Hub.\n";
 
+/// Steps the Windows Installer package runs; not part of the documented CLI.
+#[derive(Debug, PartialEq)]
+pub enum InstallerStep {
+    /// Elevated, after the files are placed: remove the script-based Setup's leftovers.
+    InstallMachine,
+    /// Elevated, before files are removed on a full uninstall: remove Hub's firewall rules.
+    UninstallMachine,
+    /// As the person uninstalling: remove their sign-in starts of this Hub.
+    UninstallUser,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Help,
     Gateway,
+    Installer(InstallerStep),
     Serve {
         data: Option<PathBuf>,
         port: Option<u16>,
@@ -55,6 +67,17 @@ pub fn parse(args: Vec<OsString>) -> Result<Action, String> {
     }
     if args.len() == 1 && args[0] == "--gateway" {
         return Ok(Action::Gateway);
+    }
+    if args.len() == 1 {
+        let step = match args[0].to_str() {
+            Some("--installer-install-machine") => Some(InstallerStep::InstallMachine),
+            Some("--installer-uninstall-machine") => Some(InstallerStep::UninstallMachine),
+            Some("--installer-uninstall-user") => Some(InstallerStep::UninstallUser),
+            _ => None,
+        };
+        if let Some(step) = step {
+            return Ok(Action::Installer(step));
+        }
     }
     let (mut data, mut port, mut settings, mut mode) = (None, None, None, None);
     let mut no_browser = false;
@@ -182,9 +205,42 @@ fn web_settings(port: Option<u16>, settings: Option<PathBuf>) -> Result<Option<V
     Ok(Some(value))
 }
 
+async fn run_installer_step(step: InstallerStep) -> Result<(), String> {
+    let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+    match step {
+        InstallerStep::InstallMachine => {
+            let root = executable.parent().ok_or("導入先を確認できません。")?;
+            let cleanup = moyai_hub::installer::migrate_legacy_machine_install(root)?;
+            // English: the MSI log does not decode this output as UTF-8.
+            eprintln!(
+                "Removed {} file(s) of the script-based setup. Kept because changed: {}",
+                cleanup.removed.len(),
+                if cleanup.kept.is_empty() {
+                    "none".into()
+                } else {
+                    cleanup.kept.join(", ")
+                }
+            );
+        }
+        InstallerStep::UninstallMachine => {
+            let program = executable
+                .to_str()
+                .ok_or("実行ファイルのパスを確認できません。")?;
+            let (removed, kept) = moyai_hub::admin::remove_rules_for_uninstall(program).await?;
+            eprintln!("Removed {removed} Hub firewall rule(s). Kept because changed: {kept}");
+        }
+        InstallerStep::UninstallUser => {
+            let removed = moyai_hub::admin::remove_user_autostart_for_executable(&executable)?;
+            eprintln!("Removed {removed} sign-in start(s) of this Hub for this Windows user.");
+        }
+    }
+    Ok(())
+}
+
 pub async fn run(action: Action) -> Result<(), String> {
     match action {
         Action::Help => Ok(()),
+        Action::Installer(step) => run_installer_step(step).await,
         Action::Backup { data, destination } => {
             let catalog = catalog(data)?;
             let manifest = moyai_hub::backup::backup(
@@ -233,6 +289,9 @@ pub async fn run(action: Action) -> Result<(), String> {
         } => {
             // Validate public settings before creating a detached process.
             web_settings(port, settings.clone())?;
+            // The script-based Setup's shortcut no longer works after the MSI
+            // replaced it; remove this user's copy. Launch does not depend on it.
+            let _ = moyai_hub::installer::remove_legacy_user_shortcut();
             host_process::launch::isolate_launcher_stdio()?;
             let mut web_args = Vec::<OsString>::new();
             if let Some(port) = port {
