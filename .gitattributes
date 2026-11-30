@@ -1,0 +1,2 @@
+# The reviewed notices ship byte-for-byte; license texts keep their own line endings.
+installer/THIRD_PARTY_NOTICES.txt -text

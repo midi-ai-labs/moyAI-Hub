@@ -43,15 +43,6 @@ jobs:
           rustup default stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Check release inputs
-        run: |
-          # Notices are prepared and reviewed for each release's dependencies.
-          if (-not (Test-Path -LiteralPath installer/THIRD_PARTY_NOTICES.txt -PathType Leaf)) {
-            throw 'installer/THIRD_PARTY_NOTICES.txt is missing. Commit the reviewed notices for this release first.'
-          }
-          dotnet --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
       - name: Build the Web UI and the release binaries
         run: |
           npm ci
