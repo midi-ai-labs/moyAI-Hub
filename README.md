@@ -125,9 +125,9 @@ Windows Installerの導入用パッケージは、WiX v7（.NET SDK 8以降と `
 ```powershell
 npm run build
 cargo build --locked --release --bins
-dotnet build installer -c Release
+dotnet build installer -c Release -t:Rebuild
 ```
 
-版は `Cargo.toml`、実行ファイルは `target\release`、第三者通知は `installer\THIRD_PARTY_NOTICES.txt` から読みます。別の場所の通知を使う場合は `-p:NoticesFile=<path>` を指定します。リリース用のMSIは `.github/workflows/msi.yml` がタグの追加または手動実行で作り、artifactとして置きます。
+版は `Cargo.toml`、実行ファイルは `target\release`、第三者通知は `installer\THIRD_PARTY_NOTICES.txt` から読みます。`-t:Rebuild` を付けないと、前回の中間ファイル（`installer\obj`）が再利用され、版やProductCodeが更新されないことがあります。`.cargo/config.toml` でC実行環境を静的にリンクするため、Visual C++ RedistributableのないPCでも実行ファイルが動きます。別の場所の通知を使う場合は `-p:NoticesFile=<path>` を指定します。リリース用のMSIは `.github/workflows/msi.yml` がタグの追加または手動実行で作り、artifactとして置きます。
 
 2026-09-23の隔離Live試験では、同一Windows上の仮想WinAから唯一の実行PC WinBへの依頼・実行・成果取得を確認しました。複数の実行PCからのAI選択、物理別Windows、実Firewall、長時間運転、最終配布物は別の確認が必要です。実装済みAPIや自動試験の成功を正式リリースの合格とは扱いません。
