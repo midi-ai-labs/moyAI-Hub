@@ -106,7 +106,8 @@ $releaseWork = [IO.Path]::GetFullPath('..\project_sandbox\hub-release')
 New-Item -ItemType Directory -Force -Path $releaseWork | Out-Null
 $hubCommit = (git rev-parse HEAD).Trim()
 npm run build
-cargo build --offline --locked --release --bin moyai-hub --bin moyai-cleanup-hub --message-format=json |
+$homePathRemap = "target.x86_64-pc-windows-msvc.rustflags=['--remap-path-prefix=$HOME=~']"
+cargo build --offline --locked --release --config $homePathRemap --bin moyai-hub --bin moyai-cleanup-hub --message-format=json |
   Out-File -LiteralPath "$releaseWork\hub-build.jsonl" -Encoding utf8
 python .\scripts\package-release.py `
   --build-log "$releaseWork\hub-build.jsonl" `
@@ -116,7 +117,7 @@ python .\scripts\package-release.py `
   --output "$releaseWork\distribution"
 ```
 
-`$desktopCommit` にはDesktop文書の参照に使う40文字のcommitを指定します。互換性確認の記録ではありません。第三者通知は、配布ZIPとMSIで共通の `installer\THIRD_PARTY_NOTICES.txt` を使います。依存・version・featuresを変えた場合は、リリースの前に、今回のビルドと一致する内容を確認してこのファイルを更新します。スクリプトはバージョン5箇所の一致、cleanなcommit、Cargoログ内のrelease実行ファイルを確認し、初期JSON、起動・終了用ファイル、文書、LICENSE、第三者通知を同梱します。identity、manifest、SHA256一覧も生成します。既存の出力は上書きしません。公開前に、生成したZIPを展開して `Start-Hub.cmd` の実画面での起動と停止を確認してください。
+`$homePathRemap` は、実行ファイルに埋め込まれる依存ライブラリーとRustのパスのうち、ホームフォルダーを `~` に置き換えます。これにより、配布物にWindowsのユーザー名が入りません。`$desktopCommit` にはDesktop文書の参照に使う40文字のcommitを指定します。互換性確認の記録ではありません。第三者通知は、配布ZIPとMSIで共通の `installer\THIRD_PARTY_NOTICES.txt` を使います。依存・version・featuresを変えた場合は、リリースの前に、今回のビルドと一致する内容を確認してこのファイルを更新します。スクリプトはバージョン5箇所の一致、cleanなcommit、Cargoログ内のrelease実行ファイルを確認し、初期JSON、起動・終了用ファイル、文書、LICENSE、第三者通知を同梱します。identity、manifest、SHA256一覧も生成します。既存の出力は上書きしません。公開前に、生成したZIPを展開して `Start-Hub.cmd` の実画面での起動と停止を確認してください。
 
 ### MSIを作る
 
