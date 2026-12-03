@@ -2,7 +2,7 @@
 
 [Hubのリリース](https://github.com/midi-ai-labs/moyAI-Hub/releases) · [moyAI Desktop](https://github.com/midi-ai-labs/moyAI) · [チームの準備](docs/team-preparation.md)
 
-moyAI DesktopのAI接続、PCの参加、共有プロジェクトを管理するRustサーバーです。管理画面は通常のWebブラウザーで開きます。Hub 1.1.1では、Windows用の共通セットアップを更新しました。Windows x64単体版にはProgram FilesへのSetupと、Hub専用の保存データ初期化を同梱します。Hub自体にTauriやWebView2は不要です。[1.1.1の変更点](docs/release/v1.1.1.md)・[Windowsへの導入と削除](docs/windows-setup.md)を参照してください。
+moyAI DesktopのAI接続、PCの参加、共有プロジェクトを管理するRustサーバーです。管理画面は通常のWebブラウザーで開きます。Hub 1.2.0から、Windows Installer（MSI）で導入・更新・削除できます。起動中はタスクバーの通知領域にアイコンを表示します。ZIP版には従来どおりProgram FilesへのSetupと、Hub専用の保存データ初期化を同梱します。Hub自体にTauriやWebView2は不要です。[1.2.0の変更点](docs/release/v1.2.0.md)・[Windowsへの導入と削除](docs/windows-setup.md)を参照してください。
 
 管理サーバーにはHubを、依頼を送る操作PCや仕事を実行するPCには[moyAI Desktop](https://github.com/midi-ai-labs/moyAI)を用意します。Desktopの導入は[Windowsへの導入と更新](https://github.com/midi-ai-labs/moyAI/blob/main/docs/user/windows-setup.md)を参照してください。DesktopとHubの配布物は、それぞれの[Desktopリリース](https://github.com/midi-ai-labs/moyAI/releases)・[Hubリリース](https://github.com/midi-ai-labs/moyAI-Hub/releases)から取得できます。
 
@@ -10,7 +10,7 @@ moyAI DesktopのAI接続、PCの参加、共有プロジェクトを管理する
 
 ## チームで使い始める
 
-1. ZIP全体を展開し、`Setup-Hub.cmd`を通常の権限で実行します。配置時だけ管理者承認し、通常の権限で管理画面を開きます。次回からはスタートメニューの **moyAI Team Management** で開きます。起動したWindowsユーザーに管理を許可します。IDやパスワードの入力は不要です。
+1. `moyAI-Hub-1.2.0-x64.msi` を開き、画面の案内に従ってインストールします。途中で管理者承認を求められます。完了画面の「moyAI Team Managementを開く」を選ぶと、Hubが起動して管理画面が開きます。次回からはスタートメニューの **moyAI Team Management** で開きます。起動したWindowsユーザーに管理を許可します。IDやパスワードの入力は不要です。ZIP版を使う場合は[Windowsへの導入と削除](docs/windows-setup.md)を参照してください。
 2. Hub PCの管理画面でAIの接続先とモデルを登録し、「最初に使う共有モデル」を選びます。AIサーバーの起動・モデルロードはホスト側で行います。
 3. **PCの接続** でLAN側のIP・ポートを設定して接続受付を開始し、Windowsの受信許可を確認します。必要時は確認した範囲をUACで設定するか、管理者向けスクリプトを保存します。
 4. **接続ファイルの配布** から `hub-config.moyai-join` を保存して各PCへ渡し、届いた参加申請を許可します。同じファイルを複数PCへ配れます。
@@ -118,7 +118,7 @@ python .\scripts\package-release.py `
 
 `$desktopCommit` にはDesktop文書の参照に使う40文字のcommitを指定します。互換性確認の記録ではありません。第三者通知は、配布ZIPとMSIで共通の `installer\THIRD_PARTY_NOTICES.txt` を使います。依存・version・featuresを変えた場合は、リリースの前に、今回のビルドと一致する内容を確認してこのファイルを更新します。スクリプトはバージョン5箇所の一致、cleanなcommit、Cargoログ内のrelease実行ファイルを確認し、初期JSON、起動・終了用ファイル、文書、LICENSE、第三者通知を同梱します。identity、manifest、SHA256一覧も生成します。既存の出力は上書きしません。公開前に、生成したZIPを展開して `Start-Hub.cmd` の実画面での起動と停止を確認してください。
 
-### MSIを作る（未リリース）
+### MSIを作る
 
 Windows Installerの導入用パッケージは、WiX v7（.NET SDK 8以降と `dotnet` が必要）で作ります。WiX v7はビルドのたびに利用条件（OSMF EULA）への同意を求めるため、`installer/moyAI-Hub.wixproj` で同意を指定しています。
 
@@ -128,6 +128,6 @@ cargo build --locked --release --bins
 dotnet build installer -c Release -t:Rebuild
 ```
 
-版は `Cargo.toml`、実行ファイルは `target\release`、第三者通知は `installer\THIRD_PARTY_NOTICES.txt` から読みます。`-t:Rebuild` を付けないと、前回の中間ファイル（`installer\obj`）が再利用され、版やProductCodeが更新されないことがあります。`.cargo/config.toml` でC実行環境を静的にリンクするため、Visual C++ RedistributableのないPCでも実行ファイルが動きます。別の場所の通知を使う場合は `-p:NoticesFile=<path>` を指定します。リリース用のMSIは `.github/workflows/msi.yml` がタグの追加または手動実行で作り、artifactとして置きます。
+版は `Cargo.toml`、実行ファイルは `target\release`、第三者通知は `installer\THIRD_PARTY_NOTICES.txt` から読みます。`-t:Rebuild` を付けないと、前回の中間ファイル（`installer\obj`）が再利用され、版やProductCodeが更新されないことがあります。`.cargo/config.toml` でC実行環境を静的にリンクするため、Visual C++ RedistributableのないPCでも実行ファイルが動きます。別の場所の通知を使う場合は `-p:NoticesFile=<path>` を指定します。リリース用のMSIは `.github/workflows/msi.yml` がタグの追加または手動実行で作り、artifactとして置きます。artifactのMSIを実機で導入して確認してから、リリースへ添付します。
 
 2026-09-23の隔離Live試験では、同一Windows上の仮想WinAから唯一の実行PC WinBへの依頼・実行・成果取得を確認しました。複数の実行PCからのAI選択、物理別Windows、実Firewall、長時間運転、最終配布物は別の確認が必要です。実装済みAPIや自動試験の成功を正式リリースの合格とは扱いません。
